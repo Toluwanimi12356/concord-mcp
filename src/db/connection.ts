@@ -24,6 +24,18 @@ export function openDatabase(filename: string): ConcordDatabase {
     mkdirSync(dirname(filename), { recursive: true });
   }
   const db = new Database(filename);
+  try {
+    initializeDatabase(db);
+    return db;
+  } catch (error) {
+    // No caller receives a handle when initialization fails. Release it here
+    // so failed upgrades do not hold files open until GC or process exit.
+    db.close();
+    throw error;
+  }
+}
+
+function initializeDatabase(db: ConcordDatabase): void {
   // Several hooks and monitors open this file at once. Wait for brief writers
   // before any statement that can contend, including the journal-mode switch.
   db.pragma(`busy_timeout = ${String(BUSY_TIMEOUT_MS)}`);
@@ -38,7 +50,6 @@ export function openDatabase(filename: string): ConcordDatabase {
     // with foreign keys off would silently accept orphan rows.
     db.pragma('foreign_keys = ON');
   }
-  return db;
 }
 
 /**

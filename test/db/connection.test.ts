@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, renameSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -59,6 +59,35 @@ describe('openDatabase', () => {
 
     expect(() => openDatabase(filename)).toThrow(/upgraded by a newer Concord/);
   });
+
+  it.each(['newer schema', 'failed migration'])(
+    'closes the connection after initialization rejects a %s',
+    (failure) => {
+      const filename = join(mkdtempSync(join(tmpdir(), 'concord-failed-open-')), 'store.db');
+      const fixture = new Database(filename);
+      if (failure === 'newer schema') {
+        fixture.pragma(`user_version = ${String(migrations.length + 1)}`);
+      } else {
+        fixture.exec('CREATE TABLE tasks (unexpected TEXT)');
+      }
+      fixture.close();
+
+      const close = vi.spyOn(Database.prototype, 'close');
+      try {
+        expect(() => openDatabase(filename)).toThrow(
+          failure === 'newer schema' ? /upgraded by a newer Concord/ : /table tasks already exists/,
+        );
+        expect(close).toHaveBeenCalledOnce();
+        // Windows refuses to move an open SQLite file: recovery must be possible
+        // immediately, without waiting for garbage collection or process exit.
+        expect(() => {
+          renameSync(filename, `${filename}.recovery`);
+        }).not.toThrow();
+      } finally {
+        close.mockRestore();
+      }
+    },
+  );
 
   it('upgrades a version-6 database without losing legacy task ownership', () => {
     const filename = join(mkdtempSync(join(tmpdir(), 'concord-upgrade-')), 'legacy.db');
